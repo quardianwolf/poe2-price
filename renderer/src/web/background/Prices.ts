@@ -268,18 +268,24 @@ export const usePoeninja = createGlobalState(() => {
       variant: query.variant,
       primaryValue: 0,
     }).replace(":0}", ":");
-    const endSearchString = "}}";
 
     for (const { ns, cx, url, lines } of PRICES_DB) {
       if (ns !== query.ns) continue;
 
       const startPos = lines.indexOf(searchString);
       if (startPos === -1) continue;
-      const endPos = lines.indexOf(endSearchString, startPos);
+      const endPos = jsonObjectEnd(lines, startPos);
+      if (endPos === -1) continue;
 
-      const info: NinjaDenseExchangeInfo | NinjaDenseStashInfo = JSON.parse(
-        lines.slice(startPos, endPos + endSearchString.length),
-      );
+      let info: NinjaDenseExchangeInfo | NinjaDenseStashInfo;
+      try {
+        info = JSON.parse(lines.slice(startPos, endPos));
+      } catch {
+        continue;
+      }
+      // Leagues poe.ninja does not track (e.g. Standard) list items with
+      // `primaryValue: null`: that is "no price", not a price of 0.
+      if (typeof info.primaryValue !== "number") return null;
 
       return {
         ...info,
@@ -468,11 +474,40 @@ export const usePoeninja = createGlobalState(() => {
   };
 });
 
+/**
+ * Index just past the JSON object that starts at `start` (which must be `{`),
+ * or -1. Counts braces outside of strings, so it does not depend on how the
+ * object happens to be nested (searching for "}}" broke once poe.ninja lines
+ * stopped ending in a nested `sparkline` object).
+ */
+export function jsonObjectEnd(text: string, start: number): number {
+  if (text[start] !== "{") return -1;
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === "\\") i += 1;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
 function parseXchg(jsonBlob: string): NinjaXchgRates {
   const RATES = '{"rates":';
-  const END_RATES = '"}';
   const startPos = jsonBlob.indexOf(RATES);
-  const endPos = jsonBlob.indexOf(END_RATES, startPos) + END_RATES.length;
+  const endPos = jsonObjectEnd(jsonBlob, startPos);
+  if (startPos === -1 || endPos === -1) {
+    throw new Error("poe.ninja data: exchange rates not found");
+  }
   return JSON.parse(jsonBlob.slice(startPos, endPos));
 }
 
