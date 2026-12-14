@@ -37,3 +37,16 @@ export default defineComponent({
   },
 });
 </script>
+
+<style lang="postcss" module>
+.toggle {
+  display: flex;
+  align-items: center;
+  height: 1.375rem;
+
+  &:disabled,
+  &:disabled > i {
+    @apply text-gray-600;
+  }
+}
+</style>

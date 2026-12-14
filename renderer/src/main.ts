@@ -8,17 +8,23 @@ import { useDataUpdate } from "./web/background/DataUpdater";
 (async function () {
   await initConfig();
   const i18nPlugin = await I18n.init(AppConfig().language);
+  // Re-install game data downloaded in an earlier session before the first load.
+  const dataUpdate = useDataUpdate();
+  await dataUpdate.restore();
   await Data.init(AppConfig().language);
   await Host.init();
 
-  // Pull newer game data from the configured repo when a patch lands (opt-in).
-  void useDataUpdate().maybeAutoUpdate();
+  // Pull newer game data from the configured repo when a patch lands
+  // (on by default; Settings → General → Game data updates).
+  dataUpdate.maybeAutoUpdate();
 
   watch(
     () => AppConfig().language,
     async () => {
       await Data.loadForLang(AppConfig().language);
       await I18n.loadLang(AppConfig().language);
+      // Fetch updated data for the new language too, if we run updated data.
+      dataUpdate.maybeAutoUpdate();
     },
   );
 

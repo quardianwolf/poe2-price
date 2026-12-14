@@ -5,6 +5,9 @@ publish:
   repo: "poe2-price"
 productName: "PoE2 Price"
 npmRebuild: false
+toolsets:
+  appimage: 1.0.3
+artifactBuildCompleted: "build/apprun-patch.test.mjs"
 files:
   - "package.json"
   - from: "dist"

@@ -7,6 +7,9 @@ import type {
   Stat,
   StatMatcher,
   TranslationDict,
+  AugmentGroup,
+  CatalystGroup,
+  StatOrGroup,
 } from "./interfaces";
 import { loadClientStrings } from "../client-string-loader";
 import { useTradeData } from "@/web/background/TradeData";
@@ -22,8 +25,30 @@ export let APP_PATRONS: Array<{ from: string; months: number; style: number }>;
 export let AUGMENT_DATA_BY_AUGMENT: AugmentDataByAugment;
 export let AUGMENT_DATA_BY_TRADE_ID: AugmentDataByTradeId;
 
-export let AUGMENT_LIST: BaseType[];
 export const HIGH_VALUE_AUGMENTS_HARDCODED = new Set<string>([]);
+export let GROUPED_AUGMENTS: AugmentGroup<BaseType> = {
+  Rune: {
+    Lesser: [],
+    Normal: [],
+    Greater: [],
+    Perfect: [],
+    Other: [],
+  },
+  Legacy: [],
+  SoulCore: {
+    Normal: [],
+    Special: [],
+  },
+  Idol: [],
+  Other: [],
+};
+export let CATALYST_TYPES: CatalystGroup<BaseType[]> = {
+  Normal: [],
+  Refined: [],
+};
+
+export let CATALYST_TO_TAG: Record<string, string[]> = {};
+export let TAG_TO_CATALYST: Record<string, string> = {};
 
 export let ITEM_BY_TRANSLATED: (
   ns: BaseType["namespace"],
@@ -47,17 +72,15 @@ export let TRADE_TAG_TO_REF = new Map<string, string>();
 export let STAT_BY_MATCH_STR: (
   name: string,
 ) => { matcher: StatMatcher; stat: Stat } | undefined = () => undefined;
-export let STAT_BY_REF: (name: string) => Stat | undefined = () => undefined;
+export let STAT_BY_MATCH_STR_V2: (
+  name: string,
+) => StatOrGroup | undefined = () => undefined;
+export let STAT_BY_REF_V2: (name: string) => StatOrGroup | undefined = () =>
+  undefined;
 export let STATS_ITERATOR: (
   includes: string,
   andIncludes?: string[],
 ) => Generator<Stat> = function* () {};
-
-let localAugmentFilter: (
-  value: BaseType,
-  index: number,
-  array: BaseType[],
-) => unknown | undefined = () => undefined;
 
 export let TRADE_ITEM_BY_REF: (
   itemQuery: {
@@ -140,12 +163,26 @@ function itemNamesFromLines(items: Generator<BaseType>) {
 // When the app pulls newer ndjson from the configured repo, it is stashed here
 // and the lookup indexes are rebuilt in-memory (no .bin file needed), so the
 // existing binary-search code below is reused unchanged.
-const DATA_OVERRIDE = new Map<string, { items?: string; stats?: string }>();
+export interface DataOverride {
+  items?: string;
+  stats?: string;
+}
+let DATA_OVERRIDE = new Map<string, DataOverride>();
 
-export function setDataOverride(
-  language: string,
-  data: { items?: string; stats?: string },
-) {
+/**
+ * The line scanners below walk `indexOf("\n")` and stop at `ndjson.length`:
+ * a file without a trailing newline (or with blank lines) would loop forever
+ * or hit JSON.parse(""). Normalize once and validate every line up front so a
+ * bad download fails here instead of half-way through loading.
+ */
+export function normalizeNdjson(text: string): string {
+  const lines = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
+  if (!lines.length) throw new Error("empty ndjson");
+  for (const line of lines) JSON.parse(line);
+  return lines.join("\n") + "\n";
+}
+
+export function setDataOverride(language: string, data: DataOverride) {
   DATA_OVERRIDE.set(language, { ...DATA_OVERRIDE.get(language), ...data });
 }
 export function clearDataOverride() {
@@ -153,7 +190,13 @@ export function clearDataOverride() {
 }
 export function hasDataOverride(language: string) {
   const o = DATA_OVERRIDE.get(language);
-  return Boolean(o?.items || o?.stats);
+  return Boolean(o?.items && o?.stats);
+}
+export function snapshotDataOverride(): Map<string, DataOverride> {
+  return new Map(DATA_OVERRIDE);
+}
+export function restoreDataOverride(snapshot: Map<string, DataOverride>) {
+  DATA_OVERRIDE = new Map(snapshot);
 }
 
 function sortedIndex(rows: Array<{ hash: number; start: number }>): Uint32Array {
@@ -167,7 +210,7 @@ function sortedIndex(rows: Array<{ hash: number; start: number }>): Uint32Array 
 }
 
 // Mirrors src/assets/make-index-files.mjs so override data needs no .bin files.
-function buildItemIndexes(ndjson: string): {
+export function buildItemIndexes(ndjson: string): {
   indexNames: Uint32Array;
   indexRefNames: Uint32Array;
 } {
@@ -202,7 +245,7 @@ function buildItemIndexes(ndjson: string): {
   };
 }
 
-function buildStatIndexes(ndjson: string): {
+export function buildStatIndexes(ndjson: string): {
   indexRef: Uint32Array;
   indexMatcher: Uint32Array;
 } {
@@ -211,14 +254,15 @@ function buildStatIndexes(ndjson: string): {
   let start = 0;
   while (start !== ndjson.length) {
     const end = ndjson.indexOf("\n", start);
-    const stat = JSON.parse(ndjson.slice(start, end)) as Stat;
-    byRef.push({ start, hash: Number(fnv1a(stat.ref, { size: 32 })) });
-    for (const matcher of stat.matchers) {
-      matchers.push({ start, hash: Number(fnv1a(matcher.string, { size: 32 })) });
-      if (matcher.advanced) {
+    // PoE2 1.0 data: a line is either a single stat or a group of stats.
+    const statOrGroup = JSON.parse(ndjson.slice(start, end)) as StatOrGroup;
+    const stats = "stats" in statOrGroup ? statOrGroup.stats : [statOrGroup];
+    for (const stat of stats) {
+      byRef.push({ start, hash: Number(fnv1a(stat.ref, { size: 32 })) });
+      for (const matcher of stat.matchers) {
         matchers.push({
           start,
-          hash: Number(fnv1a(matcher.advanced, { size: 32 })),
+          hash: Number(fnv1a(matcher.advanced || matcher.string, { size: 32 })),
         });
       }
     }
@@ -327,7 +371,7 @@ async function loadStats(language: string) {
     );
   }
 
-  STAT_BY_REF = function (ref: string) {
+  STAT_BY_REF_V2 = function (ref: string) {
     let start = dataBinarySearch(
       indexRef,
       Number(fnv1a(ref, { size: 32 })),
@@ -340,7 +384,7 @@ async function loadStats(language: string) {
     return JSON.parse(ndjson.slice(start, end));
   };
 
-  STAT_BY_MATCH_STR = function (matchStr: string) {
+  STAT_BY_MATCH_STR_V2 = function (matchStr: string) {
     let start = dataBinarySearch(
       indexMatcher,
       Number(fnv1a(matchStr, { size: 32 })),
@@ -350,19 +394,60 @@ async function loadStats(language: string) {
     if (start === -1) return undefined;
     start = indexMatcher[start * INDEX_WIDTH + 1];
     const end = ndjson.indexOf("\n", start);
-    const stat = JSON.parse(ndjson.slice(start, end)) as Stat;
-
-    const matcher = stat.matchers.find(
-      (m) => m.string === matchStr || m.advanced === matchStr,
-    );
-    if (!matcher) {
+    const statOrGroup = JSON.parse(ndjson.slice(start, end)) as StatOrGroup;
+    const stats = "stats" in statOrGroup ? statOrGroup.stats : [statOrGroup];
+    if (
+      !stats.some((stat) =>
+        stat.matchers.some(
+          (m) => m.string === matchStr || m.advanced === matchStr,
+        ),
+      )
+    ) {
       // console.log('fnv1a32 collision')
       return undefined;
     }
+    return statOrGroup;
+  };
+
+  STAT_BY_MATCH_STR = function (matchStr: string) {
+    const statOrGroup = STAT_BY_MATCH_STR_V2(matchStr);
+    if (!statOrGroup) return undefined;
+
+    let stat: Stat;
+    if ("stats" in statOrGroup) {
+      const stats = statOrGroup.stats.filter((stat) =>
+        stat.matchers.some(
+          (m) => m.string === matchStr || m.advanced === matchStr,
+        ),
+      );
+      if (stats.length !== 1) return undefined;
+      stat = stats[0];
+    } else {
+      stat = statOrGroup;
+    }
+    const matcher = stat.matchers.find(
+      (m) => m.string === matchStr || m.advanced === matchStr,
+    )!;
     return { stat, matcher };
   };
 
   STATS_ITERATOR = ndjsonFindLines<Stat>(ndjson);
+}
+
+export function pseudoStatByRef(ref: string): Stat | undefined {
+  const statOrGroup = STAT_BY_REF_V2(ref);
+  if (statOrGroup != null && "stats" in statOrGroup) {
+    return statOrGroup.stats.find(
+      (stat) => stat.ref === ref && "pseudo" in stat.trade.ids,
+    );
+  }
+  return statOrGroup;
+}
+
+export function resolveFirstStatRef(ref: string): Stat {
+  const statOrGroup = STAT_BY_REF_V2(ref)!;
+  const dbStats = "stats" in statOrGroup ? statOrGroup.stats : [statOrGroup];
+  return dbStats.filter((stat) => stat.ref === ref)[0];
 }
 
 // assertion, to avoid regressions in stats.ndjson
@@ -387,7 +472,7 @@ export async function init(lang: string) {
   const missing = [];
 
   for (const text of DELAYED_STAT_VALIDATION) {
-    if (STAT_BY_REF(text) == null) {
+    if (STAT_BY_REF_V2(text) == null) {
       // throw new Error(`Cannot find stat: ${text}`);
       missing.push(text);
       failed = true;
@@ -404,36 +489,76 @@ export async function init(lang: string) {
   DELAYED_STAT_VALIDATION.clear();
 }
 
-export function setLocalAugmentFilter(
-  filter: (value: BaseType, index: number, array: BaseType[]) => unknown,
-) {
-  localAugmentFilter = filter;
-}
-
 export async function loadForLang(lang: string) {
   CLIENT_STRINGS = await loadClientStrings(lang);
   await loadItems(lang);
   await loadStats(lang);
-  loadUltraLateItems(localAugmentFilter);
+  loadUltraLateItems();
   await loadTradeData();
 }
 
-export function loadUltraLateItems(
-  augmentFilter: (value: BaseType, index: number, array: BaseType[]) => unknown,
-) {
+export function loadUltraLateItems() {
+  // Augments
   const a = Array.from(ITEMS_ITERATOR('"craftable": {"category": "SoulCore"}'));
   const b = a.filter((r) => r.augment && r.augment.some((s) => s.tradeId));
-  const c = b.map((r) => ({
+  const augmentList = b.map((r) => ({
     ...r,
     augment: r.augment!.filter((s) => s.tradeId),
   }));
-  const d = c.filter(augmentFilter);
 
-  AUGMENT_LIST = d;
+  AUGMENT_DATA_BY_AUGMENT = augmentsToLookup(augmentList);
 
-  AUGMENT_DATA_BY_AUGMENT = augmentsToLookup(AUGMENT_LIST);
+  AUGMENT_DATA_BY_TRADE_ID = augmentsToLookupTradeId(augmentList);
 
-  AUGMENT_DATA_BY_TRADE_ID = augmentsToLookupTradeId(AUGMENT_LIST);
+  GROUPED_AUGMENTS = groupAugments(augmentList);
+
+  // Catalysts
+  const normalCatalysts = Array.from(ITEMS_ITERATOR('"tags": ["catalyst"'));
+  const refinedCatalysts = Array.from(
+    ITEMS_ITERATOR('"tags": ["jewel_catalyst"'),
+  );
+
+  CATALYST_TYPES = {
+    Normal: normalCatalysts,
+    Refined: refinedCatalysts,
+  };
+
+  CATALYST_TO_TAG = {
+    life_catalyst: [CLIENT_STRINGS.LIFE_TAG],
+    mana_catalyst: [CLIENT_STRINGS.MANA_TAG],
+    defences_catalyst: [
+      CLIENT_STRINGS.ARMOUR_TAG,
+      CLIENT_STRINGS.EVASION_TAG,
+      CLIENT_STRINGS.ENERGY_SHIELD_TAG,
+    ],
+    physical_catalyst: [CLIENT_STRINGS.PHYSICAL_TAG],
+    fire_catalyst: [CLIENT_STRINGS.FIRE_TAG],
+    cold_catalyst: [CLIENT_STRINGS.COLD_TAG],
+    lightning_catalyst: [CLIENT_STRINGS.LIGHTNING_TAG],
+    chaos_catalyst: [CLIENT_STRINGS.CHAOS_TAG],
+    attack_catalyst: [CLIENT_STRINGS.ATTACK_TAG],
+    caster_catalyst: [CLIENT_STRINGS.CASTER_TAG],
+    speed_catalyst: [CLIENT_STRINGS.SPEED_TAG],
+    attribute_catalyst: [CLIENT_STRINGS.ATTRIBUTE_TAG],
+    minion_catalyst: [CLIENT_STRINGS.MINION_TAG],
+  };
+  TAG_TO_CATALYST = {
+    [CLIENT_STRINGS.LIFE_TAG]: "life_catalyst",
+    [CLIENT_STRINGS.MANA_TAG]: "mana_catalyst",
+    [CLIENT_STRINGS.ARMOUR_TAG]: "defences_catalyst",
+    [CLIENT_STRINGS.EVASION_TAG]: "defences_catalyst",
+    [CLIENT_STRINGS.ENERGY_SHIELD_TAG]: "defences_catalyst",
+    [CLIENT_STRINGS.PHYSICAL_TAG]: "physical_catalyst",
+    [CLIENT_STRINGS.FIRE_TAG]: "fire_catalyst",
+    [CLIENT_STRINGS.COLD_TAG]: "cold_catalyst",
+    [CLIENT_STRINGS.LIGHTNING_TAG]: "lightning_catalyst",
+    [CLIENT_STRINGS.CHAOS_TAG]: "chaos_catalyst",
+    [CLIENT_STRINGS.ATTACK_TAG]: "attack_catalyst",
+    [CLIENT_STRINGS.CASTER_TAG]: "caster_catalyst",
+    [CLIENT_STRINGS.SPEED_TAG]: "speed_catalyst",
+    [CLIENT_STRINGS.ATTRIBUTE_TAG]: "attribute_catalyst",
+    [CLIENT_STRINGS.MINION_TAG]: "minion_catalyst",
+  };
 }
 
 function augmentsToLookup(augmentList: BaseType[]): AugmentDataByAugment {
@@ -447,7 +572,7 @@ function augmentsToLookup(augmentList: BaseType[]): AugmentDataByAugment {
       if (!augmentDataByAugment[augment.refName]) {
         augmentDataByAugment[augment.refName] = [];
       }
-      augmentDataByAugment[augment.refName].push({
+      augmentDataByAugment[augment.refName]!.push({
         augment: augment.name,
         refName: augment.refName,
         baseStat: text,
@@ -475,7 +600,8 @@ function augmentsToLookupTradeId(
       if (!augmentDataByAugment[tradeId[0]]) {
         augmentDataByAugment[tradeId[0]] = [];
       }
-      augmentDataByAugment[tradeId[0]].push({
+      augmentDataByAugment[tradeId[0]]!.push({
+        refName: augment.refName,
         augment: augment.name,
         baseStat: text,
         values,
@@ -487,6 +613,79 @@ function augmentsToLookupTradeId(
   }
 
   return augmentDataByAugment;
+}
+
+function groupAugments(augmentList: BaseType[]): AugmentGroup<BaseType> {
+  const grouped: AugmentGroup<BaseType> = {
+    Rune: {
+      Lesser: [],
+      Normal: [],
+      Greater: [],
+      Perfect: [],
+      Other: [],
+    },
+    Legacy: [],
+    SoulCore: {
+      Normal: [],
+      Special: [],
+    },
+    Idol: [],
+    Other: [],
+  };
+
+  const normalRunes = new Set(
+    augmentList
+      .map((a) => a.refName)
+      .filter((ref) => {
+        if (!ref.includes("Rune")) return false;
+        if (
+          ref.startsWith("Greater") ||
+          ref.startsWith("Perfect") ||
+          ref.startsWith("Lesser")
+        ) {
+          return false;
+        }
+        const split = ref.split(" ");
+        return split.length === 2 && split[1] === "Rune";
+      }),
+  );
+
+  for (const augment of augmentList) {
+    const ref = augment.refName;
+    if (ref.includes("Rune")) {
+      const split = ref.split(" ");
+      const notFirst = split.slice(1).join(" ");
+      if (normalRunes.has(notFirst) || normalRunes.has(ref)) {
+        if (ref.startsWith("Greater")) {
+          grouped.Rune.Greater.push(augment);
+        } else if (ref.startsWith("Perfect")) {
+          grouped.Rune.Perfect.push(augment);
+        } else if (ref.startsWith("Lesser")) {
+          grouped.Rune.Lesser.push(augment);
+        } else {
+          grouped.Rune.Normal.push(augment);
+        }
+      } else {
+        grouped.Rune.Other.push(augment);
+      }
+    } else if (ref.startsWith("Legacy")) {
+      grouped.Legacy.push(augment);
+    } else if (ref.includes("Soul Core")) {
+      if (ref.startsWith("Soul Core")) {
+        grouped.SoulCore.Normal.push(augment);
+      } else {
+        grouped.SoulCore.Special.push(augment);
+      }
+    } else if (ref.includes("Thesis")) {
+      grouped.SoulCore.Special.push(augment);
+    } else if (ref.includes("Idol")) {
+      grouped.Idol.push(augment);
+    } else {
+      grouped.Other.push(augment);
+    }
+  }
+
+  return grouped;
 }
 
 async function loadTradeData() {

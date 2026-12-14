@@ -7,7 +7,7 @@
     v-slot="{ isEditing }"
   >
     <div class="widget-default-style">
-      <div class="p-1 flex gap-1 items-center text-base">
+      <div class="flex items-center gap-1 p-1 text-base">
         <template v-for="widget in widgets" :key="widget.wmId">
           <button
             @click="toggle(widget)"
@@ -28,21 +28,21 @@
         </template>
         <ui-popover>
           <template #target>
-            <button class="rounded text-gray-600 px-2 py-1 leading-none">
+            <button class="rounded px-2 py-1 leading-none text-gray-600">
               <i class="fas fa-ellipsis-h"></i>
             </button>
           </template>
           <template #content>
             <div class="flex flex-col justify-center text-base">
               <div
-                class="text-gray-600 text-sm px-1 select-none whitespace-nowrap"
+                class="select-none whitespace-nowrap px-1 text-sm text-gray-600"
               >
                 {{ t(":add") }}
               </div>
               <button
                 v-for="spec in instantiableWidgets"
                 :key="spec.type"
-                class="text-left hover:bg-gray-400 rounded px-1 whitespace-nowrap"
+                class="whitespace-nowrap rounded px-1 text-left hover:bg-gray-400"
                 @click="createOfType(spec.type)"
               >
                 {{ t(spec.trNameKey ?? spec.type) }}
@@ -51,7 +51,7 @@
           </template>
         </ui-popover>
       </div>
-      <div v-if="isEditing" class="text-gray-100 px-2 pb-1 whitespace-nowrap">
+      <div v-if="isEditing" class="whitespace-nowrap px-2 pb-1 text-gray-100">
         <ui-toggle v-model="config.alwaysShow">{{
           t(":always_show")
         }}</ui-toggle>

@@ -1,7 +1,7 @@
 <template>
   <div
     v-if="tags.length"
-    class="flex items-center text-xs leading-none gap-x-1"
+    class="flex items-center gap-x-1 text-xs leading-none"
   >
     <span v-for="tag of tags" :class="$style[tag.type]">{{
       t("filters.tier", [tag.tier])

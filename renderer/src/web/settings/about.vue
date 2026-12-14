@@ -6,11 +6,11 @@
       <p class="">{{ t("app.version", [version]) }}</p>
     </div>
     <div
-      class="border border-gray-600 rounded p-2 whitespace-nowrap min-w-min w-72"
+      class="w-72 min-w-min whitespace-nowrap rounded border border-gray-600 p-2"
     >
       <p>{{ info.str1 }}</p>
       <p>{{ info.str2 }}</p>
-      <button v-if="info.action" @click="info.action" class="btn w-full mt-1">
+      <button v-if="info.action" @click="info.action" class="btn mt-1 w-full">
         {{ info.actionText }}
       </button>
     </div>

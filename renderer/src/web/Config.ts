@@ -112,6 +112,8 @@ export function poeWebApi() {
       return "br.pathofexile.com";
     case "fr":
       return "fr.pathofexile.com";
+    case "th":
+      return "th.pathofexile.com";
   }
 }
 
@@ -130,6 +132,7 @@ export interface Config {
   overlayKey: string;
   overlayBackground: string;
   overlayBackgroundClose: boolean;
+  hideOverlayOnBlur: boolean;
   restoreClipboard: boolean;
   commands: Array<{
     text: string;
@@ -142,7 +145,8 @@ export interface Config {
   logKeys: boolean;
   accountName: string;
   stashScroll: boolean;
-  language: "en" | "ru" | "cmn-Hant" | "ko" | "ja" | "de" | "es" | "pt" | "fr";
+  language:
+    "en" | "ru" | "cmn-Hant" | "ko" | "ja" | "de" | "es" | "pt" | "fr" | "th";
   preferredTradeSite: "default" | "www";
   realm: "pc-ggg" | "pc-garena";
   widgets: widget.Widget[];
@@ -150,7 +154,7 @@ export interface Config {
   showAttachNotification: boolean;
   overlayAlwaysClose: boolean;
   enableAlphas: boolean;
-  alphas: Array<"library">;
+  alphas: Array<"library" | "beta-coe">;
   tipsFrequency: TipsFrequency;
   readClientLog: boolean; // default to false, opt-in only
   // Live data updates: pull regenerated game data from a repo when a patch lands
@@ -162,11 +166,12 @@ export interface Config {
 }
 
 export const defaultConfig = (): Config => ({
-  configVersion: 35,
+  configVersion: 37,
   overlayKey: "Shift + Space",
   overlayBackground: "rgba(255, 255, 255, 0)",
   overlayBackgroundClose: true,
   overlayAlwaysClose: false,
+  hideOverlayOnBlur: false,
   restoreClipboard: false,
   showAttachNotification: true,
   commands: [
@@ -508,8 +513,11 @@ function upgradeConfig(_config: Config): Config {
   const priceCheck = config.widgets.find(
     (w) => w.wmType === "price-check",
   ) as widget.PriceCheckWidget;
-  if (priceCheck.rememberCurrency === undefined) {
-    priceCheck.rememberCurrency = false;
+  if (priceCheck.listingType === undefined) {
+    priceCheck.listingType = "securable";
+  }
+  if (priceCheck.defaultCurrency === undefined) {
+    priceCheck.defaultCurrency = null;
   }
 
   for (const widget of config.widgets) {
@@ -652,10 +660,11 @@ function upgradeConfig(_config: Config): Config {
 
   if (config.configVersion < 31) {
     // NOTE: v0.15.0 || poe0.4.0k
-    const priceCheck = config.widgets.find(
-      (w) => w.wmType === "price-check",
-    ) as widget.PriceCheckWidget;
-    priceCheck.rememberListingType = false;
+    // removed
+    // const priceCheck = config.widgets.find(
+    //   (w) => w.wmType === "price-check",
+    // ) as widget.PriceCheckWidget;
+    // priceCheck.rememberListingType = false;
 
     config.configVersion = 31;
   }
@@ -678,12 +687,46 @@ function upgradeConfig(_config: Config): Config {
     libraryWidget.selectedProfile = "chaos";
     libraryWidget.profiles.chaos!.modOpts.generation = true;
 
+    // why is this one higher?
     config.configVersion = 34;
   }
 
   if (config.configVersion < 35) {
-    config.dataUpdate = defaultConfig().dataUpdate;
+    // NOTE: v0.16.0 || poe0.5.5
+    const priceCheck = config.widgets.find(
+      (w) => w.wmType === "price-check",
+    ) as widget.PriceCheckWidget;
+    priceCheck.savedAugments = {};
+
+    config.hideOverlayOnBlur = false;
+
     config.configVersion = 35;
+  }
+
+  if (config.configVersion < 36) {
+    // NOTE: v0.16.8? || poe1.0.0 (pre-release)
+    const itemCheck = config.widgets.find(
+      (w) => w.wmType === "item-check",
+    ) as ItemCheckWidget;
+    itemCheck.filterBladeKey = null;
+
+    config.configVersion = 36;
+  }
+
+  if (config.configVersion < 37) {
+    // PoE2 Price: live data updates. Fork installs from 0.5 already sat at
+    // configVersion 35 (our old dataUpdate step), so they skipped upstream's
+    // v35 step above — backfill those fields too.
+    if (config.dataUpdate == null) {
+      config.dataUpdate = defaultConfig().dataUpdate;
+    }
+    const priceCheck = config.widgets.find(
+      (w) => w.wmType === "price-check",
+    ) as widget.PriceCheckWidget;
+    if (priceCheck.savedAugments == null) priceCheck.savedAugments = {};
+    if (config.hideOverlayOnBlur == null) config.hideOverlayOnBlur = false;
+
+    config.configVersion = 37;
   }
   /* eslint-enable */
 
@@ -723,6 +766,12 @@ function getConfigForHost(): HostConfig {
     actions.push({
       shortcut: itemCheck.craftOfExileKey,
       action: { type: "copy-item", target: "open-craft-of-exile" },
+    });
+  }
+  if (itemCheck.filterBladeKey) {
+    actions.push({
+      shortcut: itemCheck.filterBladeKey,
+      action: { type: "copy-item", target: "open-filterblade" },
     });
   }
   if (itemCheck.poedbKey) {
@@ -839,5 +888,6 @@ function getConfigForHost(): HostConfig {
     libraryAlpha: config.enableAlphas && config.alphas.includes("library"),
     libraryOutputPath: library.libraryOutputPath,
     initialDelay: priceCheck.initialDelay,
+    hideOverlayOnBlur: config.hideOverlayOnBlur,
   };
 }

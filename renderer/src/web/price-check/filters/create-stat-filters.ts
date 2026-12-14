@@ -24,7 +24,7 @@ import { applyRules as applyMirroredTabletRules } from "./pseudo/reflection-rule
 import { applyRules as applyMissingFracturedRules } from "./pseudo/missing-fractured-rules";
 import { filterItemProp, filterBasePercentile } from "./pseudo/item-property";
 import { decodeOils, applyAnointmentRules } from "./pseudo/anointments";
-import { StatBetter, CLIENT_STRINGS } from "@/assets/data";
+import { StatBetter, CLIENT_STRINGS, CATALYST_TYPES } from "@/assets/data";
 import { explicitModifierCount, maxUsefulItemLevel } from "./common";
 import { getMaxSockets } from "@/parser/Parser";
 
@@ -42,7 +42,10 @@ export function createExactStatFilters(
 ): StatFilter[] {
   performance.mark("create-exact-filters-start");
   let searchInRange = Math.min(2, opts.searchStatRange);
-  if (item.category === ItemCategory.Tablet) {
+  if (
+    item.category === ItemCategory.Tablet ||
+    item.category === ItemCategory.Relic
+  ) {
     searchInRange = 0;
   }
 
@@ -85,7 +88,9 @@ export function createExactStatFilters(
   if (
     (item.rarity === ItemRarity.Magic ||
       (item.rarity === ItemRarity.Rare &&
-        explicitModifierCount(item).total < 5)) &&
+        (explicitModifierCount(item).total < 5 ||
+          item.category === ItemCategory.Tablet ||
+          item.category === ItemCategory.Jewel))) &&
     item.category !== ItemCategory.ClusterJewel &&
     item.category !== ItemCategory.Map &&
     item.category !== ItemCategory.HeistContract &&
@@ -508,7 +513,8 @@ export function calculatedStatToFilter(
     const filterDefault =
       calc.stat.better === StatBetter.NotComparable
         ? { min: roll.value, max: roll.value }
-        : item.rarity === ItemRarity.Unique
+        : // @ts-expect-error dp is hijacked for the crit change pseudo, so when it is 2 then use deltas
+          item.rarity === ItemRarity.Unique || dp === 2
           ? {
               min: percentRollDelta(
                 roll.value,
@@ -685,6 +691,16 @@ export function finalFilterTweaks(ctx: FiltersCreationContext) {
     applyAnointmentRules(ctx.filters, ctx.item);
   }
 
+  const possibleCatalyst = item.qualityType
+    ? (item.category === ItemCategory.Jewel
+        ? CATALYST_TYPES.Refined
+        : item.category === ItemCategory.Ring ||
+            item.category === ItemCategory.Amulet
+          ? CATALYST_TYPES.Normal
+          : undefined
+      )?.find((c) => c.tags[1] === item.qualityType)
+    : undefined;
+
   for (const filter of ctx.filters) {
     if (
       filter.tag === FilterTag.Fractured ||
@@ -719,6 +735,16 @@ export function finalFilterTweaks(ctx: FiltersCreationContext) {
       if (filter.statRef === "# uses remaining") {
         filter.hidden = undefined;
       }
+    }
+    if (filter.sources.some((s) => s.stat.fromAddedAugment)) {
+      filter.editorAdded = filter.sources.find((s) => s.stat.fromAddedAugment)
+        ?.stat.fromAddedAugment;
+    }
+    if (
+      filter.sources.some((s) => s.modifier.info.addedIncr) &&
+      possibleCatalyst
+    ) {
+      filter.editorAdded = possibleCatalyst;
     }
   }
 

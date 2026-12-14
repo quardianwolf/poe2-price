@@ -3,29 +3,93 @@ import { createGlobalState } from "@vueuse/core";
 import { AppConfig } from "@/web/Config";
 import * as Data from "@/assets/data";
 
-const APPLIED_VERSION_KEY = "ee2:appliedDataVersion";
 const DATA_PATH = "renderer/public/data"; // location within the repo
+const LEGACY_APPLIED_VERSION_KEY = "ee2:appliedDataVersion";
 
 interface VersionManifest {
   version: string;
   builtAt?: string;
 }
 
+/** One language's downloaded data, persisted so it survives restarts. */
+interface StoredOverride {
+  lang: string;
+  version: string;
+  builtAt: string | null;
+  /** Bundled version when this was applied: a new app build drops stale overrides. */
+  bundledVersion: string | null;
+  items: string;
+  stats: string;
+}
+
+// ── IndexedDB (localStorage is far too small for several MB of ndjson) ─────
+const DB_NAME = "poe2price-data";
+const STORE = "overrides";
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore(STORE, { keyPath: "lang" });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dbAll(): Promise<StoredOverride[]> {
+  const db = await openDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const req = db.transaction(STORE).objectStore(STORE).getAll();
+      req.onsuccess = () => resolve(req.result as StoredOverride[]);
+      req.onerror = () => reject(req.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/** Atomically replace stored records: `put` these, delete everything else if `replaceAll`. */
+async function dbWrite(rows: StoredOverride[], replaceAll: boolean) {
+  const db = await openDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      const store = tx.objectStore(STORE);
+      if (replaceAll) store.clear();
+      for (const row of rows) store.put(row);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+// ── network ──────────────────────────────────────────────────────────────
 function rawBase(): string {
   const { repo, branch } = AppConfig().dataUpdate;
   return `https://raw.githubusercontent.com/${repo}/${branch}/${DATA_PATH}`;
 }
 
 async function fetchText(url: string): Promise<string> {
-  const res = await fetch(`${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`, {
-    cache: "no-store",
-  });
+  const res = await fetch(
+    `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`,
+    { cache: "no-store" },
+  );
   if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
   return res.text();
 }
 
 async function fetchJson<T>(url: string): Promise<T> {
   return JSON.parse(await fetchText(url)) as T;
+}
+
+function time(builtAt: string | null | undefined): number {
+  const t = builtAt ? Date.parse(builtAt) : NaN;
+  return Number.isNaN(t) ? 0 : t;
 }
 
 /** Languages whose data we keep in sync — the active one plus English fallback. */
@@ -37,90 +101,184 @@ export const useDataUpdate = createGlobalState(() => {
   const busy = shallowRef(false);
   const message = shallowRef<string>("");
   const error = shallowRef<string | null>(null);
-  const remoteVersion = shallowRef<string | null>(null);
-  const bundledVersion = shallowRef<string | null>(null);
-  const appliedVersion = shallowRef<string | null>(
-    localStorage.getItem(APPLIED_VERSION_KEY),
+  const remote = shallowRef<VersionManifest | null>(null);
+  const bundled = shallowRef<VersionManifest | null>(null);
+  /** Manifest of the downloaded data actually loaded in memory (null = bundled). */
+  const applied = shallowRef<{ version: string; builtAt: string | null } | null>(
+    null,
   );
 
-  /** The version currently in effect (override applied, else what shipped). */
+  // Old builds kept only the version string here, which made the app believe
+  // it was up to date after a restart while running bundled data.
+  localStorage.removeItem(LEGACY_APPLIED_VERSION_KEY);
+
   function currentVersion(): string | null {
-    return appliedVersion.value ?? bundledVersion.value;
+    return applied.value?.version ?? bundled.value?.version ?? null;
+  }
+  function currentBuiltAt(): number {
+    return time(applied.value?.builtAt ?? bundled.value?.builtAt);
+  }
+
+  async function loadBundled(): Promise<void> {
+    if (bundled.value) return;
+    try {
+      bundled.value = await fetchJson<VersionManifest>(
+        `${import.meta.env.BASE_URL}data/data-version.json`,
+      );
+    } catch {
+      bundled.value = null;
+    }
+  }
+
+  /**
+   * Call before Data.init(): put previously downloaded data back in place so
+   * the first load already uses it. Overrides from an older app build (whose
+   * bundled data has since changed) or older than the bundle are dropped.
+   */
+  async function restore(): Promise<void> {
+    await loadBundled();
+    let rows: StoredOverride[];
+    try {
+      rows = await dbAll();
+    } catch {
+      return;
+    }
+    const bundledVersion = bundled.value?.version ?? null;
+    const fresh = rows.filter(
+      (r) =>
+        r.bundledVersion === bundledVersion &&
+        time(r.builtAt) >= time(bundled.value?.builtAt),
+    );
+    // All languages must come from the same download.
+    const valid = fresh.filter((r) => r.version === fresh[0]?.version);
+    if (valid.length !== rows.length) {
+      try {
+        await dbWrite(valid, true);
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!valid.length) return;
+    for (const row of valid) {
+      Data.setDataOverride(row.lang, { items: row.items, stats: row.stats });
+    }
+    applied.value = { version: valid[0].version, builtAt: valid[0].builtAt };
   }
 
   async function refreshVersions(): Promise<void> {
-    try {
-      bundledVersion.value = (
-        await fetchJson<VersionManifest>(
-          `${import.meta.env.BASE_URL}data/data-version.json`,
-        )
-      ).version;
-    } catch {
-      bundledVersion.value = null;
-    }
-    remoteVersion.value = (
-      await fetchJson<VersionManifest>(`${rawBase()}/data-version.json`)
-    ).version;
+    await loadBundled();
+    remote.value = await fetchJson<VersionManifest>(
+      `${rawBase()}/data-version.json`,
+    );
   }
 
   function updateAvailable(): boolean {
     return (
-      remoteVersion.value != null && remoteVersion.value !== currentVersion()
+      remote.value != null &&
+      remote.value.version !== currentVersion() &&
+      time(remote.value.builtAt) > currentBuiltAt()
     );
   }
 
-  /** Download the newer ndjson and hot-swap it into the data layer. */
+  async function download(lang: string) {
+    message.value = `Downloading data (${lang})…`;
+    const [items, stats] = await Promise.all([
+      fetchText(`${rawBase()}/${lang}/items.ndjson`),
+      fetchText(`${rawBase()}/${lang}/stats.ndjson`),
+    ]);
+    return {
+      items: Data.normalizeNdjson(items),
+      stats: Data.normalizeNdjson(stats),
+    };
+  }
+
+  /**
+   * Download newer ndjson and hot-swap it into the data layer.
+   * `force` re-downloads even when the version matches (but never installs
+   * data older than what the app already has).
+   */
   async function apply(force = false): Promise<boolean> {
     if (busy.value) return false;
     busy.value = true;
     error.value = null;
+    const previous = Data.snapshotDataOverride();
+    const previousApplied = applied.value;
+    let swapped = false;
     try {
       message.value = "Checking for updated data…";
-      // Version check is best-effort: a repo without data-version.json can still
-      // be force-updated (we just download the ndjson directly).
-      try {
-        await refreshVersions();
-      } catch (e) {
-        if (!force) throw e;
-        remoteVersion.value = null;
+      await refreshVersions();
+      const manifest = remote.value!;
+
+      if (time(manifest.builtAt) < currentBuiltAt()) {
+        message.value = `Repo data (${manifest.version}) is older than the data in use (${currentVersion() ?? "unknown"}).`;
+        return false;
       }
 
-      if (!force && !updateAvailable()) {
+      const newVersion = force || updateAvailable();
+      // Same version, but the user switched to a language we have not fetched yet.
+      const langs = newVersion
+        ? targetLangs()
+        : applied.value
+          ? targetLangs().filter((l) => !Data.hasDataOverride(l))
+          : [];
+
+      if (!langs.length) {
         message.value = `Up to date (${currentVersion() ?? "unknown"}).`;
         return false;
       }
 
-      for (const lang of targetLangs()) {
-        message.value = `Downloading data (${lang})…`;
-        const [items, stats] = await Promise.all([
-          fetchText(`${rawBase()}/${lang}/items.ndjson`),
-          fetchText(`${rawBase()}/${lang}/stats.ndjson`),
-        ]);
-        Data.setDataOverride(lang, { items, stats });
-      }
+      // Download and validate everything before touching the live data.
+      const fetched = await Promise.all(
+        langs.map(async (lang) => ({ lang, ...(await download(lang)) })),
+      );
 
       message.value = "Applying…";
+      if (newVersion) Data.clearDataOverride();
+      for (const f of fetched) {
+        Data.setDataOverride(f.lang, { items: f.items, stats: f.stats });
+      }
+      swapped = true;
       await Data.loadForLang(AppConfig().language);
 
-      appliedVersion.value = remoteVersion.value;
-      if (remoteVersion.value) {
-        localStorage.setItem(APPLIED_VERSION_KEY, remoteVersion.value);
+      const rows: StoredOverride[] = fetched.map((f) => ({
+        ...f,
+        version: manifest.version,
+        builtAt: manifest.builtAt ?? null,
+        bundledVersion: bundled.value?.version ?? null,
+      }));
+      applied.value = {
+        version: manifest.version,
+        builtAt: manifest.builtAt ?? null,
+      };
+      try {
+        await dbWrite(rows, newVersion);
+      } catch (e) {
+        console.warn("[data-update] could not persist data", e);
       }
-      message.value = remoteVersion.value
-        ? `Updated to ${remoteVersion.value}.`
-        : "Updated (latest from repo).";
+
+      message.value = `Updated to ${manifest.version}.`;
       return true;
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e);
       message.value = "Update failed.";
-      Data.clearDataOverride();
+      if (swapped) {
+        // Roll back to exactly what was loaded before, so items and stats
+        // never end up from different versions.
+        Data.restoreDataOverride(previous);
+        applied.value = previousApplied;
+        try {
+          await Data.loadForLang(AppConfig().language);
+        } catch {
+          /* bundled data failed too — nothing more we can do here */
+        }
+      }
       return false;
     } finally {
       busy.value = false;
     }
   }
 
-  /** Run once on launch when auto-update is enabled. */
+  /** Run on launch / language change when auto-update is enabled. */
   async function maybeAutoUpdate(): Promise<void> {
     if (!AppConfig().dataUpdate.auto) return;
     try {
@@ -134,12 +292,12 @@ export const useDataUpdate = createGlobalState(() => {
     busy,
     message,
     error,
-    remoteVersion,
-    bundledVersion,
-    appliedVersion,
+    remoteVersion: () => remote.value?.version ?? null,
+    bundledVersion: () => bundled.value?.version ?? null,
     currentVersion,
     updateAvailable,
     refreshVersions,
+    restore,
     apply,
     maybeAutoUpdate,
   };

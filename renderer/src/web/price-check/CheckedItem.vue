@@ -14,7 +14,6 @@
         :presets="presets"
         @preset="selectPreset"
         @submit="doSearch = true"
-        :rebuild-key="rebuildKey"
       />
       <div v-if="!doSearch" class="flex justify-between items-center mt-2">
         <div class="flex w-40" @mouseenter="handleSearchMouseenter">
@@ -119,10 +118,6 @@ export default defineComponent({
       type: Boolean,
       required: true,
     },
-    rebuildKey: {
-      type: Number,
-      required: true,
-    },
   },
   setup(props, ctx) {
     const widget = computed(() => AppConfig<PriceCheckWidget>("price-check")!);
@@ -154,11 +149,7 @@ export default defineComponent({
       (item, prevItem) => {
         performance.mark("checked-item-item-changed");
         const prevCurrency =
-          presets.value != null ? itemFilters.value.trade.currency : undefined;
-        const prevListingType =
-          presets.value != null
-            ? itemFilters.value.trade.listingType
-            : undefined;
+          presets.value != null ? itemFilters.value.trade.currency : null;
 
         presets.value = createPresets(item, {
           league: leagues.selectedId.value!,
@@ -170,17 +161,13 @@ export default defineComponent({
               AppConfig().realm === "pc-ggg") ||
             AppConfig().preferredTradeSite === "www",
           currency:
-            widget.value.rememberCurrency ||
-            (prevItem &&
-              item.info.namespace === prevItem.info.namespace &&
-              item.info.refName === prevItem.info.refName)
+            prevItem &&
+            item.info.namespace === prevItem.info.namespace &&
+            item.info.refName === prevItem.info.refName
               ? prevCurrency
-              : undefined,
-          listingType: widget.value.rememberListingType
-            ? prevListingType
-            : undefined,
+              : widget.value.defaultCurrency,
+          listingType: widget.value.listingType,
           defaultAllSelected: widget.value.defaultAllSelected,
-          autoFillEmptyAugmentSockets: widget.value.autoFillEmptyRuneSockets,
         });
 
         if (
@@ -191,12 +178,12 @@ export default defineComponent({
         } else {
           doSearch.value = Boolean(
             item.rarity === ItemRarity.Unique ||
-              item.category === ItemCategory.HeistBlueprint ||
-              item.category === ItemCategory.SanctumRelic ||
-              item.category === ItemCategory.Charm ||
-              !CATEGORY_TO_TRADE_ID.has(item.category!) ||
-              item.isUnidentified ||
-              item.isVeiled,
+            item.category === ItemCategory.HeistBlueprint ||
+            item.category === ItemCategory.SanctumRelic ||
+            item.category === ItemCategory.Charm ||
+            !CATEGORY_TO_TRADE_ID.has(item.category!) ||
+            item.isUnidentified ||
+            item.isVeiled,
           );
         }
 

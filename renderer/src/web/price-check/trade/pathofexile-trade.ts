@@ -18,7 +18,11 @@ import {
   RATE_LIMIT_RULES,
   preventQueueCreation,
 } from "./common";
-import { STAT_BY_REF, CLIENT_STRINGS as _$ } from "@/assets/data";
+import {
+  pseudoStatByRef,
+  CLIENT_STRINGS as _$,
+  resolveFirstStatRef,
+} from "@/assets/data";
 import { RateLimiter } from "./RateLimiter";
 import { ModifierType } from "@/parser/modifiers";
 import { Cache } from "./Cache";
@@ -55,7 +59,11 @@ export const CATEGORY_TO_TRADE_ID = new Map([
   [ItemCategory.RuneDagger, "weapon.runedagger"],
   [ItemCategory.Sceptre, "weapon.sceptre"],
   [ItemCategory.Shield, "armour.shield"],
+  [ItemCategory.TowerShield, "armour.shield"],
+  [ItemCategory.Targe, "armour.shield"],
+  [ItemCategory.CrestShield, "armour.shield"],
   [ItemCategory.Staff, "weapon.staff"],
+  [ItemCategory.Trap, "weapon.trap"],
   [ItemCategory.TwoHandedAxe, "weapon.twoaxe"],
   [ItemCategory.TwoHandedMace, "weapon.twomace"],
   [ItemCategory.TwoHandedSword, "weapon.twosword"],
@@ -559,7 +567,7 @@ export interface PricingResult {
   accountName: string;
   accountStatus: "offline" | "online" | "afk";
   ign: string;
-  displayItem: DisplayItem;
+  displayItem?: DisplayItem;
   inDemand?: boolean;
   gone?: boolean;
 }
@@ -648,7 +656,7 @@ export function createTradeRequest(
     propSet(
       query.filters,
       "type_filters.filters.rarity.option",
-      filters.rarity.value,
+      filters.rarity.disabled ? "nonunique" : filters.rarity.value,
     );
   }
 
@@ -804,6 +812,18 @@ export function createTradeRequest(
       String(filters.corrupted.value),
     );
   }
+  if (
+    filters.corrupted?.value === true &&
+    filters.corrupted.twice === false &&
+    filters.corrupted &&
+    (!filters.sanctified || (filters.sanctified && filters.sanctified.disabled))
+  ) {
+    propSet(
+      query.filters,
+      "misc_filters.filters.twice_corrupted.option",
+      String(filters.corrupted.twice),
+    );
+  }
 
   if (filters.fractured?.value === false) {
     propSet(
@@ -864,7 +884,7 @@ export function createTradeRequest(
   for (const stat of stats) {
     if (stat.tradeId[0] === "item.has_empty_modifier") {
       const TARGET_ID = {
-        EMPTY_MODIFIERS: STAT_BY_REF(
+        EMPTY_MODIFIERS: pseudoStatByRef(
           TOTAL_MODS_TEXT.EMPTY_MODIFIERS[stat.option!.value],
         )!.trade.ids[ModifierType.Pseudo][0],
       };
@@ -887,9 +907,8 @@ export function createTradeRequest(
       stat.statRef === "#% increased Charge Recovery" &&
       !stats.some((s) => s.statRef === "#% increased effect")
     ) {
-      const reducedEffectId = STAT_BY_REF("#% increased effect")!.trade.ids[
-        ModifierType.Explicit
-      ][0];
+      const reducedEffectId = resolveFirstStatRef("#% increased effect")!.trade
+        .ids[ModifierType.Explicit][0];
       query.stats.push({
         type: "not",
         disabled: stat.disabled,
@@ -908,10 +927,14 @@ export function createTradeRequest(
         Object.values(ids)
           .flat()
           .map((id) => ({ id }));
-      const fireIds = mapIds(STAT_BY_REF("Adds # to # Fire Damage")!.trade.ids);
-      const coldIds = mapIds(STAT_BY_REF("Adds # to # Cold Damage")!.trade.ids);
+      const fireIds = mapIds(
+        resolveFirstStatRef("Adds # to # Fire Damage")!.trade.ids,
+      );
+      const coldIds = mapIds(
+        resolveFirstStatRef("Adds # to # Cold Damage")!.trade.ids,
+      );
       const lightningIds = mapIds(
-        STAT_BY_REF("Adds # to # Lightning Damage")!.trade.ids,
+        resolveFirstStatRef("Adds # to # Lightning Damage")!.trade.ids,
       );
 
       const selectedType = stat.option!.value as ItemIsElementalModifier;
@@ -1334,7 +1357,12 @@ export async function requestResults(
   }
 
   return data.map<PricingResult>((result) => {
-    const displayItem: DisplayItem = parseFetchResult(result);
+    let displayItem: DisplayItem | undefined;
+    try {
+      displayItem = parseFetchResult(result);
+    } catch (e) {
+      console.error(e);
+    }
 
     let priceCurrencyRank: PricingResult["priceCurrencyRank"];
     if (
@@ -1546,8 +1574,9 @@ function parseFetchResult(result: FetchResult): PricingResult["displayItem"] {
     grantSkill: buildGrantSkillBlock(result.item.grantedSkills),
     ...parseMods(result),
     veiledMods: result.item.veiledMods?.map((vm) => {
+      const text = typeof vm === "string" ? vm : vm.description;
       return {
-        text: (vm as string).startsWith("Prefix")
+        text: text.startsWith("Prefix")
           ? "Unrevealed Prefix"
           : "Unrevealed Suffix",
         color: TradeNumberColors.Desecrated,
@@ -1753,7 +1782,7 @@ function buildNameBlock(
           continue;
 
         case TradePropType.Quality:
-          text = "item.quality";
+          text = `${parseAffixStrings(name)}: {0}`;
           break;
 
         case TradePropType.WeaponSpeed:

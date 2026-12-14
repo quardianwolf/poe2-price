@@ -32,7 +32,7 @@ node scripts/update-data.mjs --version <patch>
 
 ```bash
 # renderer (UI)
-cd renderer && npm install && npm run make-index-files && npm run dev
+cd renderer && npm install && npm run dev
 # main (electron) — second terminal
 cd main && npm install && npm run dev
 ```
@@ -40,7 +40,7 @@ cd main && npm install && npm run dev
 Build the installer:
 
 ```bash
-cd renderer && npm install && npm run make-index-files && npm run build
+cd renderer && npm install && npm run build
 cd ../main && npm install && npm run build && npm run package
 # → dist/ contains the installer + portable .exe
 ```

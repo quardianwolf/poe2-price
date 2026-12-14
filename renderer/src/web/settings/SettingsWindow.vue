@@ -2,9 +2,9 @@
   <div>
     <div :class="$style.window" class="grow layout-column">
       <AppTitleBar @close="cancel" :title="t('settings.title')" />
-      <div class="flex grow min-h-0">
+      <div class="flex min-h-0 grow">
         <div
-          class="pl-2 pt-2 bg-gray-900 flex flex-col gap-1"
+          class="flex flex-col gap-1 bg-gray-900 pl-2 pt-2"
           style="min-width: 10rem"
         >
           <template v-for="item of menuItems">
@@ -18,7 +18,7 @@
             >
               {{ item.name }}
             </button>
-            <div v-else class="border-b mx-2 border-gray-800" />
+            <div v-else class="mx-2 border-b border-gray-800" />
           </template>
           <button
             v-if="menuItems.length >= 4"
@@ -28,8 +28,8 @@
             {{ t("app.quit") }}
           </button>
         </div>
-        <div class="text-gray-100 grow layout-column bg-gray-900">
-          <div class="grow overflow-y-auto bg-gray-800 rounded-tl">
+        <div class="layout-column grow bg-gray-900 text-gray-100">
+          <div class="grow overflow-y-auto rounded-tl bg-gray-800">
             <component
               v-if="configClone"
               :is="selectedComponent"
@@ -38,9 +38,9 @@
             />
           </div>
           <div
-            class="border-t bg-gray-900 border-gray-600 p-2 flex justify-end gap-x-2"
+            class="flex justify-end gap-x-2 border-t border-gray-600 bg-gray-900 p-2"
           >
-            <button @click="save" class="px-3 bg-gray-800 rounded">
+            <button @click="save" class="rounded bg-gray-800 px-3">
               {{ t("Save") }}
             </button>
             <button @click="cancel" class="px-3">{{ t("Cancel") }}</button>
@@ -331,7 +331,7 @@ function flatJoin<T, J>(arr: T[][], joinEl: () => J) {
 .quit-btn {
   @apply text-gray-600;
   @apply border border-gray-800;
-  @apply p-1 mt-2 mr-2 rounded;
+  @apply mr-2 mt-2 rounded p-1;
 
   &:hover {
     @apply text-red-400;

@@ -1,5 +1,5 @@
 {
-  "version": "bundled-0.15.7",
-  "builtAt": "2026-06-19T00:31:41Z",
-  "note": "Baseline shipped with the app. scripts/update-data.mjs bumps this; the running app updates when `version` changes."
+  "version": "bundled-1.0.101",
+  "builtAt": "2026-12-13T14:28:49Z",
+  "note": "Baseline shipped with the app (PoE2 1.0 data, upstream v1.0.101). scripts/update-data.mjs bumps this; the running app updates when a newer `builtAt` is published."
 }

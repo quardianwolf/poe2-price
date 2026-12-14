@@ -16,8 +16,9 @@
  *   node scripts/update-data.mjs [--version <label>] [--no-pull] [--lang <code>]
  *
  *   --version <label>   Human patch label stored in the manifest (e.g. 0.5.3).
- *                       Defaults to a UTC timestamp. The app updates whenever
- *                       this value changes, so a timestamp is always enough.
+ *                       Defaults to a UTC timestamp. The app installs repo
+ *                       data whose `builtAt` is newer than what it already has
+ *                       (so a stale repo can never downgrade a newer bundle).
  *   --no-pull           Skip the network pull; just rebuild from the data already
  *                       exported in dataParser/data/vendor (faster, for testing).
  *   --lang <code>       Only matters if you wire a single-language build; the
@@ -86,13 +87,13 @@ run(python, pyArgs, DATA_PARSER);
 
 // ---- 2. regenerate binary indexes --------------------------------------
 log("Regenerating lookup indexes (.index.bin)…");
-run("npm", ["run", "make-index-files"], RENDERER);
+run("node", ["src/assets/make-index-files.mjs"], RENDERER);
 
 // ---- 3. write the manifest ---------------------------------------------
 const manifest = {
   version,
   builtAt: new Date().toISOString(),
-  note: "Bumped by scripts/update-data.mjs. The app updates when `version` changes.",
+  note: "Bumped by scripts/update-data.mjs. The app updates when a newer `builtAt` is published.",
 };
 const manifestPath = join(DATA_DIR, "data-version.json");
 if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });

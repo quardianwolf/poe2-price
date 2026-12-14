@@ -35,3 +35,7 @@ NOTES.md
 # local tooling
 .claude/
 scripts/_iconwork/
+
+# dataParser build intermediates
+dataParser/data/json/*/*.json
+/data/

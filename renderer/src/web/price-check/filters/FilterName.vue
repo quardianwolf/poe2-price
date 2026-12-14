@@ -13,14 +13,17 @@
     <button
       v-if="filters.corrupted"
       class="px-2 transition-colors"
-      @click="corrupted = !corrupted"
+      @click="toggleCorrupted"
     >
-      <span v-if="corrupted" class="text-fire font-medium">{{
-        t("item.corrupted")
+      <span
+        v-if="!filters.corrupted.value"
+        class="text-gray-600 hover:text-gray-500"
+        >{{ t("item.not_corrupted")
       }}</span>
-      <span v-else class="text-gray-600 hover:text-gray-500">{{
-        t("item.not_corrupted")
+      <span v-else-if="filters.corrupted.twice" class="text-fire font-medium">{{
+        t("item.twice_corrupted")
       }}</span>
+      <span v-else class="text-fire font-medium">{{ t("item.corrupted") }}</span>
     </button>
   </div>
 </template>
@@ -82,21 +85,19 @@ export default defineComponent({
       }
     }
 
-    const corrupted = computed<boolean>({
-      get() {
-        return props.filters.corrupted!.value;
-      },
-      set(value) {
-        props.filters.corrupted!.value = value;
-      },
-    });
+    function toggleCorrupted() {
+      const { filters } = props;
+      if (filters.corrupted) {
+        filters.corrupted.value = !filters.corrupted.value;
+      }
+    }
 
     return {
       t,
       label,
       showAsActive,
       toggleAccuracy,
-      corrupted,
+      toggleCorrupted,
     };
   },
 });

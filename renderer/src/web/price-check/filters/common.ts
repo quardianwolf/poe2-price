@@ -14,6 +14,7 @@ export function maxUsefulItemLevel(category: ItemCategory | undefined) {
     [ItemCategory.Tablet]: 1,
     [ItemCategory.Jewel]: 1,
     [ItemCategory.Map]: 1,
+    [ItemCategory.AssassinCoin]: 1,
   };
 
   const maxUsefulItemLevel = category ? (itemLevelCaps[category] ?? 82) : 82;
@@ -24,7 +25,7 @@ export function likelyFinishedItem(item: ParsedItem) {
   return (
     item.rarity === ItemRarity.Unique ||
     item.statsByType.some((calc) => calc.type === ModifierType.Crafted) ||
-    item.quality === 20 || // quality > 20 can be used for selling bases, quality < 20 drops sometimes
+    (item.quality === 20 && !item.qualityType) || // quality > 20 can be used for selling bases, quality < 20 drops sometimes
     !itemIsModifiable(item)
   );
 }
