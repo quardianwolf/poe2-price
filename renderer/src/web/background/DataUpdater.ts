@@ -74,10 +74,14 @@ function rawBase(): string {
   return `https://raw.githubusercontent.com/${repo}/${branch}/${DATA_PATH}`;
 }
 
+const NETWORK_TIMEOUT_MS = 60_000;
+const STARTUP_TIMEOUT_MS = 5_000;
+
+/** Remote (GitHub) fetch: cache-busted, and never allowed to hang forever. */
 async function fetchText(url: string): Promise<string> {
   const res = await fetch(
     `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`,
-    { cache: "no-store" },
+    { cache: "no-store", signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS) },
   );
   if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
   return res.text();
@@ -85,6 +89,15 @@ async function fetchText(url: string): Promise<string> {
 
 async function fetchJson<T>(url: string): Promise<T> {
   return JSON.parse(await fetchText(url)) as T;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_resolve, reject) =>
+      setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms),
+    ),
+  ]);
 }
 
 function time(builtAt: string | null | undefined): number {
@@ -122,9 +135,13 @@ export const useDataUpdate = createGlobalState(() => {
   async function loadBundled(): Promise<void> {
     if (bundled.value) return;
     try {
-      bundled.value = await fetchJson<VersionManifest>(
+      // Bundled file from the app's own server: no cache-buster needed.
+      const res = await fetch(
         `${import.meta.env.BASE_URL}data/data-version.json`,
+        { signal: AbortSignal.timeout(STARTUP_TIMEOUT_MS) },
       );
+      if (!res.ok) throw new Error(`${res.status}`);
+      bundled.value = (await res.json()) as VersionManifest;
     } catch {
       bundled.value = null;
     }
@@ -134,13 +151,16 @@ export const useDataUpdate = createGlobalState(() => {
    * Call before Data.init(): put previously downloaded data back in place so
    * the first load already uses it. Overrides from an older app build (whose
    * bundled data has since changed) or older than the bundle are dropped.
+   * Never throws and never blocks startup for more than a few seconds: if it
+   * cannot finish in time the app just starts with the bundled data.
    */
   async function restore(): Promise<void> {
     await loadBundled();
     let rows: StoredOverride[];
     try {
-      rows = await dbAll();
-    } catch {
+      rows = await withTimeout(dbAll(), STARTUP_TIMEOUT_MS);
+    } catch (e) {
+      console.warn("[data-update] could not restore downloaded data", e);
       return;
     }
     const bundledVersion = bundled.value?.version ?? null;
@@ -152,11 +172,8 @@ export const useDataUpdate = createGlobalState(() => {
     // All languages must come from the same download.
     const valid = fresh.filter((r) => r.version === fresh[0]?.version);
     if (valid.length !== rows.length) {
-      try {
-        await dbWrite(valid, true);
-      } catch {
-        /* ignore */
-      }
+      // Cleanup only: don't hold up startup for it.
+      dbWrite(valid, true).catch(() => {});
     }
     if (!valid.length) return;
     for (const row of valid) {

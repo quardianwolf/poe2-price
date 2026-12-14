@@ -26,7 +26,20 @@ if (!process.env.VITE_DEV_SERVER_URL) {
     )
       return;
 
-    const filePath = req.url === "/" ? "/index.html" : req.url!;
+    // Ignore query strings (`?t=...` cache busters): they are not part of the file name.
+    let urlPath: string;
+    try {
+      urlPath = decodeURIComponent(req.url!.split("?")[0]);
+    } catch {
+      res.statusCode = 400;
+      return res.end();
+    }
+    const filePath = urlPath === "/" ? "/index.html" : urlPath;
+    const fullPath = path.join(__dirname, filePath);
+    if (path.relative(__dirname, fullPath).startsWith("..")) {
+      res.statusCode = 403;
+      return res.end();
+    }
     switch (path.extname(filePath)) {
       case ".html":
         res.setHeader("content-type", "text/html");
@@ -42,7 +55,16 @@ if (!process.env.VITE_DEV_SERVER_URL) {
         break;
     }
 
-    fs.createReadStream(path.join(__dirname, filePath)).pipe(res);
+    // A missing file must end the response; otherwise the request hangs forever.
+    const stream = fs.createReadStream(fullPath);
+    stream.on("error", () => {
+      if (!res.headersSent) {
+        res.removeHeader("content-type");
+        res.statusCode = 404;
+      }
+      res.end();
+    });
+    stream.pipe(res);
   });
 }
 

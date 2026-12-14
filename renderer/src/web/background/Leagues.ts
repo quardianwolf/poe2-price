@@ -63,13 +63,15 @@ export const useLeagues = createGlobalState(() => {
         (league) => league.id === selectedId.value,
       );
       if (!leagueIsAlive && !isPrivateLeague(selectedId.value ?? "")) {
-        if (tradeLeagues.value.length > 2) {
-          const TMP_CHALLENGE = 2;
-          selectedId.value = tradeLeagues.value[TMP_CHALLENGE].id;
-        } else {
-          const STANDARD = 0;
-          selectedId.value = tradeLeagues.value[STANDARD].id;
-        }
+        // Prefer the current softcore challenge league. Don't rely on list
+        // order: the trade site lists [challenge, HC challenge, Standard, ...].
+        const challenge = tradeLeagues.value.find(
+          (league) => !isPermanentLeague(league.id) && !isHardcore(league.id),
+        );
+        const standard = tradeLeagues.value.find(
+          (league) => league.id === "Standard",
+        );
+        selectedId.value = (challenge ?? standard ?? tradeLeagues.value[0]).id;
       }
     } catch (e) {
       error.value = (e as Error).message;
@@ -87,6 +89,14 @@ export const useLeagues = createGlobalState(() => {
     load,
   };
 });
+
+function isPermanentLeague(id: string) {
+  return ["Standard", "Hardcore", "標準模式", "專家模式"].includes(id);
+}
+
+function isHardcore(id: string) {
+  return /^(HC|Hardcore)\b/i.test(id) || id.includes("專家");
+}
 
 function isPrivateLeague(id: string) {
   if (id.includes("Ruthless")) {

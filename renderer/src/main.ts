@@ -10,7 +10,11 @@ import { useDataUpdate } from "./web/background/DataUpdater";
   const i18nPlugin = await I18n.init(AppConfig().language);
   // Re-install game data downloaded in an earlier session before the first load.
   const dataUpdate = useDataUpdate();
-  await dataUpdate.restore();
+  try {
+    await dataUpdate.restore();
+  } catch {
+    /* start with the bundled data */
+  }
   await Data.init(AppConfig().language);
   await Host.init();
 
